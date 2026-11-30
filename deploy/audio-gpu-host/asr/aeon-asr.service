@@ -1,0 +1,15 @@
+[Unit]
+Description=Qwen3-ASR-1.7B on vLLM, 127.0.0.1:8001
+After=default.target
+
+[Service]
+Type=simple
+ExecStart=%h/aeon-voice/asr/run-asr.sh
+Restart=on-failure
+RestartSec=10
+TimeoutStartSec=600
+TimeoutStopSec=30
+KillMode=control-group
+
+[Install]
+WantedBy=default.target

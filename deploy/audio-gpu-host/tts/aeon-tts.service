@@ -1,0 +1,15 @@
+[Unit]
+Description=Qwen3-TTS streaming server (VoiceDesign + clone) on 127.0.0.1:8002
+
+[Service]
+Type=simple
+WorkingDirectory=%h/aeon-voice/tts
+ExecStart=%h/aeon-voice/tts/run-tts.sh
+Restart=always
+RestartSec=15
+TimeoutStartSec=900
+TimeoutStopSec=30
+KillMode=mixed
+
+[Install]
+WantedBy=default.target

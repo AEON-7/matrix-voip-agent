@@ -20,6 +20,8 @@ For the lowest latency and zero cloud dependency, pair this agent with our three
 
 End-to-end voice turn: **~2.1 s** to a fully synthesized reply on Spark — and with streaming TTS enabled (`VOXTRAL_STREAMING=true`) the agent **starts speaking at ~1.0 s**, since the TTS leg drops from ~1.5 s full-WAV synthesis to ~0.4 s time-to-first-audio. No audio ever leaves your network. Full sidecar walkthrough → **[docs/FULLY-OFFLINE-VOICE.md](docs/FULLY-OFFLINE-VOICE.md)**; whole-stack runbook → **[AGENTS.md](AGENTS.md)**.
 
+**New: stream mode and a dedicated audio GPU.** With `VOICE_TTS_RESPONSE_MODE=stream` and the speech services on their own GPU, a persona with tools starts speaking 0.9 to 1.9 s after the caller stops, narrates its tool runs and covers any wait with a short filler. Configuration, measurements and deployment files → **[docs/REALTIME-VOICE.md](docs/REALTIME-VOICE.md)**.
+
 The agent also supports **whisper.cpp** (local CPU, no GPU), **OpenAI Realtime** (cloud STT), and **ElevenLabs** (cloud TTS) as fallbacks — each leg is switched per env var (`OMNI_ASR_ENABLED` / `WHISPER_ENABLED` for STT, `VOXTRAL_ENABLED` / `ELEVENLABS_API_KEY` for TTS). Pick whatever suits you.
 
 ## 🎯 What this unlocks — capabilities you don't get elsewhere
@@ -488,7 +490,8 @@ All configuration is via environment variables (loaded from `.env`). Run `bash s
 | `VLLM_API_KEY` | No | — | API key for the LLM server (blank for local vLLM) |
 | `VLLM_MODEL` | **Yes** | *(example value — set your own)* | Model name as served by the LLM server |
 | `VLLM_SYSTEM_PROMPT` | No | *(built-in)* | Custom system prompt for voice conversations |
-| `VLLM_TEMPERATURE` | No | `0` | Sampling temperature |
+| `VLLM_TEMPERATURE` | No | `0` | Sampling temperature (`stream` mode sends it only when set) |
+| `VLLM_TOP_P`, `VLLM_PRESENCE_PENALTY`, `VLLM_FREQUENCY_PENALTY`, `VLLM_TOP_K`, `VLLM_REPETITION_PENALTY` | No | — | Extra sampling keys, added to the request only when set |
 | `VLLM_VOICE_THINKING_MODE` | No | `auto` | `on`/`off`/`auto` — reasoning for hard questions |
 | `VOICE_HISTORY_MAX_MESSAGES` | No | `24` | In-call history cap (trimmed to `VOICE_HISTORY_KEEP_MESSAGES`, default 12) |
 
@@ -561,7 +564,34 @@ See the **[Video Calling QuickStart](#video-calling-quickstart-optional-add-on)*
 | `VOICE_MEMORY_ENABLED` | `true` | Inject memory/persona files into the system prompt |
 | `VOICE_MEMORY_PATHS` | *(OpenClaw workspace files)* | Comma-separated markdown files to inject |
 | `VOICE_MEMORY_MAX_CHARS` | `12000` | Total memory budget |
-| `VOICE_TTS_RESPONSE_MODE` | `chunked` | `chunked` speaks per sentence; `full` waits for the whole reply |
+| `VOICE_TTS_RESPONSE_MODE` | `chunked` | `chunked` speaks per sentence without tools; `full` waits for the whole reply and supports tools; `stream` streams with tools (see below) |
+
+### Stream response mode
+
+Full write-up with measurements and the settings we run: [docs/REALTIME-VOICE.md](docs/REALTIME-VOICE.md).
+
+`VOICE_TTS_RESPONSE_MODE=stream` is opt-in per persona `.env`. It sends one streamed request with the tool list, speaks each sentence as soon as it is complete, and runs tools when the stream ends with tool calls, then streams the follow-up answer. Reasoning text is never spoken or kept in history. Before each request, camera frames from older `look` results are replaced by a text stub so the request stays within `VOICE_MAX_PROMPT_IMAGES`. In this mode the system prompt tells the model that tool runs are announced by the system, and each tool run is spoken from its arguments ("Searching the web for ...", "Running d f, then grep.").
+
+| Variable | Default | Description |
+|---|---|---|
+| `VOICE_HESITATION_MS` | `1400` | On a normal turn, speak one short hesitation if nothing has been queued for speech after this many ms; `0` turns it off |
+| `VOICE_FILLERS_THINKING` | *(4 built-in lines)* | Pipe-separated lines; one is spoken at the start of a deep (thinking) turn |
+| `VOICE_FILLERS_HESITATION` | *(4 built-in lines)* | Pipe-separated hesitation lines |
+| `VOICE_TOOL_NARRATION` | `on` | `off` speaks each tool's fixed filler phrase instead of the narration |
+| `VOICE_FIRST_CHUNK_MIN_CHARS` | `40` | The first chunk may be cut at a comma, semicolon, colon or dash once it is this long |
+| `VOICE_MAX_PROMPT_IMAGES` | `2` | Image parts allowed in one LLM request (only the newest `look` result and the current turn keep frames) |
+| `VIDEO_LOOK_MAX_FRAMES` | `4` | Most frames one `look` call may return (applies in every mode) |
+
+Thinking stays off unless `VLLM_VOICE_THINKING_MODE` selects a deep turn; follow-ups after tools use `VLLM_VOICE_TOOLS_THINKING`, as in `full` mode. Example persona lines:
+
+```bash
+VOICE_TTS_RESPONSE_MODE=stream
+VLLM_TEMPERATURE=0.6
+VLLM_TOP_P=0.95
+VLLM_PRESENCE_PENALTY=0.5
+VLLM_VOICE_TOOLS_THINKING=off
+VIDEO_LOOK_MAX_FRAMES=2
+```
 
 ### Voice tools
 

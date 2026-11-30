@@ -1,0 +1,12 @@
+# Source this in every command for the audio stack: keeps caches and temp files inside ~/aeon-voice.
+export AEON_VOICE="${AEON_VOICE:-$HOME/aeon-voice}"
+export XDG_CACHE_HOME="$AEON_VOICE/cache/xdg"
+export PIP_CACHE_DIR="$AEON_VOICE/cache/pip"
+export UV_CACHE_DIR="$AEON_VOICE/cache/uv"
+export HF_HOME="$AEON_VOICE/cache/hf"
+export TORCHINDUCTOR_CACHE_DIR="$AEON_VOICE/cache/inductor"
+export TRITON_CACHE_DIR="$AEON_VOICE/cache/triton"
+export NUMBA_CACHE_DIR="$AEON_VOICE/cache/numba"
+export TMPDIR="$AEON_VOICE/cache/tmp"
+export PATH="$HOME/.local/bin:$PATH"
+mkdir -p "$XDG_CACHE_HOME" "$PIP_CACHE_DIR" "$UV_CACHE_DIR" "$HF_HOME" "$TORCHINDUCTOR_CACHE_DIR" "$TRITON_CACHE_DIR" "$NUMBA_CACHE_DIR" "$TMPDIR"
