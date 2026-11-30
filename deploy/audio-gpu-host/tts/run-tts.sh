@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # TTS launcher. Settings: $TTS_ENV (default ~/aeon-voice/tts/tts.env). Binds 127.0.0.1 only.
-# TTS_SERVER is the streaming server script you run (see ../README.md).
+# TTS_SERVER is server.py from github.com/AEON-7/qwen3-tts-server (see ../README.md).
 set -euo pipefail
 . "$HOME/aeon-voice/env.sh"
 T="$HOME/aeon-voice/tts"

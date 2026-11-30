@@ -34,9 +34,10 @@ systemctl --user daemon-reload
 bash voice-up.sh
 ```
 
-`run-tts.sh` starts the streaming TTS server build described in the
-[qwen3-tts-server](https://github.com/AEON-7/qwen3-tts-server) README. Set `TTS_SERVER` to the server script you
-run. Settings in `tts.env` that your server does not know are ignored by it.
+`run-tts.sh` starts the streaming TTS server from
+[qwen3-tts-server](https://github.com/AEON-7/qwen3-tts-server). Copy its `server.py` to
+`~/aeon-voice/tts/tts_server.py`, or set `TTS_SERVER` to where it is. The Python packages it needs are in that
+repo's `requirements.txt`.
 
 The ASR virtual environment needs `vllm` 0.34 or newer with audio support. The models come from the Qwen
 organization on Hugging Face.

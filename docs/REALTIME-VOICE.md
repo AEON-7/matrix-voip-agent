@@ -163,9 +163,9 @@ synthesized live as before. The cache lives in `filler-cache/` in the persona's 
 Both services bind to `127.0.0.1` inside WSL and run as systemd user units. The files are in
 [`deploy/audio-gpu-host/`](../deploy/audio-gpu-host/).
 
-> **About the TTS server.** The launcher and settings below are for the streaming server build described in the
-> [qwen3-tts-server](https://github.com/AEON-7/qwen3-tts-server) README, with a few additions made for this
-> host. That build's source is not in the public repo yet. The same engine is available upstream as
+> **About the TTS server.** The launcher and settings below are for the streaming server in
+> [qwen3-tts-server](https://github.com/AEON-7/qwen3-tts-server): `server.py` there, with the additions made for
+> this host. That repo has its own launcher, both settings profiles and a Dockerfile. The engine underneath is
 > faster-qwen3-tts, and the tuning findings below apply to it as well.
 
 ### GPU memory
