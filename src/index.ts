@@ -5,6 +5,8 @@ import { createMatrixClient } from "./matrix/client.js";
 import { registerCallHandlers } from "./matrix/call-signaling.js";
 import { CallManager } from "./call-manager.js";
 import { BUILT_IN_TOOLS } from "./tools/built-in.js";
+import { resolvePersonaId } from "./persona-spec.js";
+import { assembleVoicePrompt, prewarmVoiceFillers } from "./voice-pipeline.js";
 
 // Prevent EPIPE and other unhandled errors from crashing the process
 process.on("uncaughtException", (err) => {
@@ -38,6 +40,43 @@ async function main(): Promise<void> {
     `Video: enabled=${config.video.enabled}, fps=${config.video.frameFps}, width=${config.video.frameWidth}, ` +
       `ring=${config.video.ringSize}, autoAttach=${config.video.autoAttach}`
   );
+  logger.info(
+    TAG,
+    `Persona: id="${resolvePersonaId(config) || "(unresolved)"}", spec=${config.persona.specEnabled} ` +
+      `(files=${config.persona.specFiles.join("+")}), recall=${config.recall.enabled}, ` +
+      `skillBridge=${config.skillBridge.enabled} (bin=${config.skillBridge.bin}, ` +
+      `skillTimeout=${config.skillBridge.timeoutSeconds}s, recallTimeout=${config.recall.timeoutSeconds}s)`
+  );
+  logger.info(
+    TAG,
+    `Tool keepalive: enabled=${config.toolKeepalive.enabled}, ` +
+      `firstAfter=${config.toolKeepalive.initialDelaySeconds}s, ` +
+      `every=${config.toolKeepalive.intervalSeconds}s, max=${config.toolKeepalive.maxFillers}`
+  );
+
+  // Boot self-check: assemble the voice-call system prompt + tool list through
+  // the SAME pure function the per-call constructor uses, so the canary can be
+  // confirmed at startup (prompt length, persona-spec on/off, registered tools)
+  // WITHOUT waiting for the first live call. This also fail-fast surfaces a
+  // broken AGENTS.md/SOUL.md path at boot rather than mid-call. videoActive is
+  // false here (no live track at boot), so the look tool is correctly absent —
+  // it is still registered per-call when a real video track is present.
+  try {
+    const probe = assembleVoicePrompt(config, config.calls.callerName || "caller", false);
+    logger.info(
+      TAG,
+      `Boot self-check — system prompt assembled: persona="${probe.personaId || "(default)"}", ` +
+        `personaSpec=${probe.personaSpecOn ? "on" : "off"}, bridge=${probe.bridgeRegistered ? "on" : "off"}, ` +
+        `${probe.systemPrompt.length} chars, tools=[${probe.tools.map((t) => t.name).join(", ")}] ` +
+        `(+look per-call when video active)`
+    );
+  } catch (err: any) {
+    logger.error(TAG, `Boot self-check failed to assemble voice prompt: ${err.message}`);
+  }
+
+  // Stream mode only: store vetted takes of the fixed lines (fillers, static
+  // narrations) in this persona's voice. Runs in the background; never blocks boot.
+  void prewarmVoiceFillers(config);
 
   // Connect to Matrix
   const client = await createMatrixClient(config);

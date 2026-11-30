@@ -1,5 +1,6 @@
 import { config as loadDotenv } from "dotenv";
 import { resolve } from "path";
+import { avatarConfigFromEnv, type AvatarVideoConfig } from "./video/avatar-config.js";
 
 loadDotenv();
 
@@ -81,8 +82,87 @@ export interface Config {
     maxChars: number;
     maxFileChars: number;
   };
+  /**
+   * Persona spec — use the REAL persona spec (workspace AGENTS.md + SOUL.md)
+   * as the base system prompt instead of the drifting one-paragraph
+   * VLLM_SYSTEM_PROMPT env. Default OFF (dist/ is shared by all units; opt-in
+   * per canary .env, same reasoning as video.enabled).
+   */
+  persona: {
+    /** VOICE_PERSONA_SPEC=false — gate the persona-spec base prompt. */
+    specEnabled: boolean;
+    /** VOICE_PERSONA_SPEC_FILES — workspace files (in order) forming the base. */
+    specFiles: string[];
+    /** VOICE_PERSONA_SPEC_MAX_CHARS — overall cap on the assembled spec. */
+    maxChars: number;
+    /** VOICE_PERSONA_SPEC_MAX_FILE_CHARS — per-file cap. */
+    maxFileChars: number;
+  };
+  /**
+   * Skill bridge — on-demand `use_my_skills` tool delegating to the persona's
+   * full gateway agent. Default OFF. NEVER reroutes the conversational loop.
+   */
+  skillBridge: {
+    /** VOICE_SKILL_BRIDGE=false — register the use_my_skills delegate tool. */
+    enabled: boolean;
+    /** VOICE_SKILL_BRIDGE_TIMEOUT_S — --timeout flag + child kill budget. */
+    timeoutSeconds: number;
+    /** VOICE_SKILL_BRIDGE_BIN — openclaw CLI path (overridable for systemd). */
+    bin: string;
+  };
+  /**
+   * Recall — on-demand `recall` tool reusing the same gateway bridge primitive
+   * (the persona's memorySearch/obsidian over its corpus). Default OFF.
+   */
+  recall: {
+    /** VOICE_RECALL=false — register the recall tool. */
+    enabled: boolean;
+    /** VOICE_RECALL_TIMEOUT_S — shorter budget than a full skill run. */
+    timeoutSeconds: number;
+  };
+  /**
+   * Tool keepalive — a periodic short spoken "still working" filler while a
+   * slow tool (gateway bridge / look) runs, so a cold 25-60s gateway turn does
+   * not leave the caller in dead air after the single up-front fillerPhrase.
+   * Drained through the SAME serialized speakSentence queue as everything else,
+   * so it can never overlap real speech.
+   */
+  toolKeepalive: {
+    /** VOICE_TOOL_KEEPALIVE=true — enable periodic still-working fillers. */
+    enabled: boolean;
+    /** VOICE_TOOL_KEEPALIVE_INTERVAL_S — seconds between keepalive fillers. */
+    intervalSeconds: number;
+    /** VOICE_TOOL_KEEPALIVE_DELAY_S — wait this long before the FIRST keepalive (the up-front fillerPhrase covers the start). */
+    initialDelaySeconds: number;
+    /** VOICE_TOOL_KEEPALIVE_MAX — hard cap on keepalive fillers per tool run. */
+    maxFillers: number;
+  };
   voiceOutput: {
-    ttsResponseMode: "chunked" | "full";
+    ttsResponseMode: "chunked" | "full" | "stream";
+    /**
+     * Settings read only by VOICE_TTS_RESPONSE_MODE=stream (streamed,
+     * tool-capable turns with spoken fillers). Other modes ignore them.
+     */
+    stream: {
+      /** VOICE_HESITATION_MS=1400 — speak one hesitation if nothing is queued by then (0 = off). */
+      hesitationMs: number;
+      /** VOICE_FILLERS_THINKING — pipe-separated lines spoken at the start of a deep turn. */
+      thinkingFillers: string[];
+      /** VOICE_FILLERS_HESITATION — pipe-separated hesitation lines. */
+      hesitationFillers: string[];
+      /** VOICE_TOOL_NARRATION=on — "off" speaks each tool's static fillerPhrase instead. */
+      toolNarration: boolean;
+      /** VOICE_FIRST_CHUNK_MIN_CHARS=40 — first chunk may go out at a clause break past this length. */
+      firstChunkMinChars: number;
+      /** VOICE_MAX_PROMPT_IMAGES=2 — hard cap on image parts per LLM request. */
+      maxPromptImages: number;
+      /** VOICE_MIN_CHUNK_CHARS=12 — reply sentences shorter than this are merged with the next one. */
+      minChunkChars: number;
+      /** VOICE_FILLER_CACHE=on — play fixed lines (fillers, static narrations) from a vetted on-disk cache. */
+      fillerCache: boolean;
+      /** VOICE_FILLER_CACHE_DIR=./filler-cache — relative to the persona's working directory. */
+      fillerCacheDir: string;
+    };
   };
   video: {
     /** VIDEO_ENABLED=false — accept + sample inbound video tracks (per-agent .env opt-in; dist/ is shared by all units) */
@@ -97,6 +177,10 @@ export interface Config {
     autoAttach: "off" | "latest";
     /** VIDEO_LOOK_IMAGE_ROLE=tool — where look's image parts ride; "user" if the chat template rejects images in tool messages */
     lookImageRole: "tool" | "user";
+    /** VIDEO_LOOK_MAX_FRAMES=4 — most frames one look call may return (1-4) */
+    lookMaxFrames: number;
+    /** VIDEO_AVATAR_* — publish the persona's lip-synced face as the call video track (default off) */
+    avatar: AvatarVideoConfig;
   };
   cryptoStorePath: string;
   logLevel: string;
@@ -112,6 +196,13 @@ function envBool(key: string, defaultValue: boolean): boolean {
   const val = process.env[key];
   if (val === undefined || val === "") return defaultValue;
   return !["0", "false", "no", "off"].includes(val.toLowerCase());
+}
+
+function envList(key: string, defaults: string[]): string[] {
+  const val = process.env[key];
+  if (val === undefined || val.trim() === "") return defaults;
+  const items = val.split("|").map((s) => s.trim()).filter(Boolean);
+  return items.length > 0 ? items : defaults;
 }
 
 function envChoice<T extends string>(
@@ -216,12 +307,64 @@ export function loadConfig(): Config {
       maxChars: parseInt(process.env.VOICE_MEMORY_MAX_CHARS || "12000", 10),
       maxFileChars: parseInt(process.env.VOICE_MEMORY_MAX_FILE_CHARS || "2400", 10),
     },
+    persona: {
+      // Default OFF: dist/ is shared by all per-persona units, so the
+      // persona-spec base prompt is a per-agent .env opt-in (enable on the
+      // canary first). When off, the system prompt is byte-identical to today.
+      specEnabled: envBool("VOICE_PERSONA_SPEC", false),
+      specFiles: (process.env.VOICE_PERSONA_SPEC_FILES || "AGENTS.md,SOUL.md")
+        .split(",")
+        .map((f) => f.trim())
+        .filter(Boolean),
+      maxChars: parseInt(process.env.VOICE_PERSONA_SPEC_MAX_CHARS || "8000", 10),
+      maxFileChars: parseInt(process.env.VOICE_PERSONA_SPEC_MAX_FILE_CHARS || "6000", 10),
+    },
+    skillBridge: {
+      enabled: envBool("VOICE_SKILL_BRIDGE", false),
+      timeoutSeconds: parseInt(process.env.VOICE_SKILL_BRIDGE_TIMEOUT_S || "60", 10),
+      bin: process.env.VOICE_SKILL_BRIDGE_BIN || "openclaw",
+    },
+    recall: {
+      enabled: envBool("VOICE_RECALL", false),
+      timeoutSeconds: parseInt(process.env.VOICE_RECALL_TIMEOUT_S || "30", 10),
+    },
+    toolKeepalive: {
+      // Default ON: this is a pure UX guard with no latency cost on plain
+      // turns (it only arms while a tool is actually executing) and no overlap
+      // risk (drained through the serialized speakSentence queue). Harmless when
+      // no bridge/look tool is registered because no slow tool ever runs.
+      enabled: envBool("VOICE_TOOL_KEEPALIVE", true),
+      intervalSeconds: Math.max(3, parseInt(process.env.VOICE_TOOL_KEEPALIVE_INTERVAL_S || "9", 10) || 9),
+      initialDelaySeconds: Math.max(2, parseInt(process.env.VOICE_TOOL_KEEPALIVE_DELAY_S || "8", 10) || 8),
+      maxFillers: Math.max(1, parseInt(process.env.VOICE_TOOL_KEEPALIVE_MAX || "6", 10) || 6),
+    },
     voiceOutput: {
       ttsResponseMode: envChoice(
         "VOICE_TTS_RESPONSE_MODE",
-        ["chunked", "full"] as const,
+        ["chunked", "full", "stream"] as const,
         "chunked"
       ),
+      stream: {
+        hesitationMs: Math.max(0, parseInt(process.env.VOICE_HESITATION_MS ?? "1400", 10) || 0),
+        thinkingFillers: envList("VOICE_FILLERS_THINKING", [
+          "Let me think about that for a minute.",
+          "Hmm, give me a moment to think that through.",
+          "Good question. Let me think about that.",
+          "Umm, let me work through that.",
+        ]),
+        hesitationFillers: envList("VOICE_FILLERS_HESITATION", [
+          "Hmm, let me think.",
+          "Umm, one second.",
+          "Hmm.",
+          "Mm, let me see.",
+        ]),
+        toolNarration: envBool("VOICE_TOOL_NARRATION", true),
+        firstChunkMinChars: Math.max(10, parseInt(process.env.VOICE_FIRST_CHUNK_MIN_CHARS || "40", 10) || 40),
+        maxPromptImages: Math.max(0, parseInt(process.env.VOICE_MAX_PROMPT_IMAGES || "2", 10) || 0),
+        minChunkChars: Math.max(1, parseInt(process.env.VOICE_MIN_CHUNK_CHARS || "12", 10) || 12),
+        fillerCache: envBool("VOICE_FILLER_CACHE", true),
+        fillerCacheDir: process.env.VOICE_FILLER_CACHE_DIR || "./filler-cache",
+      },
     },
     video: {
       // Default OFF: dist/ may be shared by many per-persona units, so video
@@ -240,6 +383,9 @@ export function loadConfig(): Config {
         ["tool", "user"] as const,
         "tool"
       ),
+      lookMaxFrames: Math.max(1, Math.min(4, parseInt(process.env.VIDEO_LOOK_MAX_FRAMES || "4", 10) || 4)),
+      // Default OFF, per-agent .env opt-in (dist/ is shared by every persona unit).
+      avatar: avatarConfigFromEnv(),
     },
     cryptoStorePath: resolve(
       process.env.CRYPTO_STORE_PATH || "./crypto-store"

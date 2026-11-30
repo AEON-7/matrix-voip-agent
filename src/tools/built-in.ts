@@ -126,7 +126,53 @@ const sendMatrixMessage: VoiceTool = {
 /**
  * All built-in voice tools
  */
+
+const writeMemory: VoiceTool = {
+  name: "write_memory",
+  description:
+    "Persist a short note into the persona memory journal for later recall. Use when the caller shares durable facts, decisions, preferences, or lessons. Speak naturally that you are making a note.",
+  parameters: {
+    note: { type: "string", description: "The note to remember (1-5 sentences)" },
+    tags: { type: "string", description: "Optional comma-separated tags" },
+  },
+  fillerPhrase: "Making a note of this.",
+  async execute(args) {
+    const { appendFileSync, mkdirSync, existsSync } = await import("fs");
+    const { join } = await import("path");
+    const { homedir } = await import("os");
+    const note = String(args.note || "").trim();
+    if (!note) return "I need a note body to write.";
+    const tags = String(args.tags || "").trim();
+    // Resolve persona from Matrix localpart or VOICE_PERSONA
+    const userId = process.env.MATRIX_USER_ID || "";
+    const persona =
+      (process.env.VOICE_PERSONA || "").trim() ||
+      userId.replace(/^@/, "").split(":")[0] ||
+      "unknown";
+    const home = process.env.HOME || homedir();
+    let ws = join(home, ".openclaw", `workspace-${persona}`);
+    if (persona === "celina") {
+      const main = join(home, ".openclaw", "workspace-main");
+      if (existsSync(main)) ws = main;
+    }
+    const dir = join(ws, "memory", "voice-notes");
+    try {
+      mkdirSync(dir, { recursive: true });
+      const stamp = new Date().toISOString();
+      const day = stamp.slice(0, 10);
+      const file = join(dir, `${day}.md`);
+      const block = `\n## ${stamp}\n${tags ? `tags: ${tags}\n` : ""}${note}\n`;
+      appendFileSync(file, block, "utf8");
+      logger.info(TAG, `Wrote voice memory note for ${persona} -> ${file}`);
+      return `Saved memory note for ${persona} in ${file}.`;
+    } catch (err: any) {
+      return `Could not write memory: ${err.message}`;
+    }
+  },
+};
+
 export const BUILT_IN_TOOLS: VoiceTool[] = [
+  writeMemory,
   getCurrentTime,
   checkServerStatus,
   runShellCommand,

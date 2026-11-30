@@ -159,7 +159,7 @@ export class CallManager {
         try {
           const pipeline = this.config.omni.enabled
             ? new OmniVoicePipeline(this.config, client, invite.roomId, invite.sender)
-            : new VoicePipeline(this.config, client, invite.roomId, invite.sender, session.videoFrameSource);
+            : new VoicePipeline(this.config, client, invite.roomId, invite.sender, session.videoFrameSource, session.avatarSpeechFeed);
           await pipeline.start();
           this.voicePipelines.set(invite.callId, pipeline);
           const mode = this.config.omni.enabled ? "omni" : "classic";
@@ -276,7 +276,7 @@ export class CallManager {
         try {
           const pipeline = this.config.omni.enabled
             ? new OmniVoicePipeline(this.config, client, roomId, targetUserId)
-            : new VoicePipeline(this.config, client, roomId, targetUserId, session.videoFrameSource);
+            : new VoicePipeline(this.config, client, roomId, targetUserId, session.videoFrameSource, session.avatarSpeechFeed);
           await pipeline.start();
           this.voicePipelines.set(callId, pipeline);
           // Speak the greeting once connected

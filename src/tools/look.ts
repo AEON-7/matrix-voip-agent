@@ -17,7 +17,10 @@ function clampInt(value: any, min: number, max: number, fallback: number): numbe
  * it only when the active call has a live video track, so voice-only calls
  * see the exact same tool list as before.
  */
-export function makeLookTool(source: VideoFrameSource): VoiceTool {
+export function makeLookTool(source: VideoFrameSource, maxFrames: number = 4): VoiceTool {
+  // VIDEO_LOOK_MAX_FRAMES (default 4 = the historical limit). With 4 the
+  // description below is byte-identical to before.
+  const max = clampInt(maxFrames, 1, 4, 4);
   return {
     name: "look",
     description:
@@ -27,7 +30,7 @@ export function makeLookTool(source: VideoFrameSource): VoiceTool {
     parameters: {
       frames: {
         type: "integer",
-        description: "How many frames to return, 1 to 4. Use 1 unless motion context is needed.",
+        description: `How many frames to return, 1 to ${max}. Use 1 unless motion context is needed.`,
       },
       spread_seconds: {
         type: "number",
@@ -37,7 +40,7 @@ export function makeLookTool(source: VideoFrameSource): VoiceTool {
     },
     fillerPhrase: "Let me take a look.",
     async execute(args): Promise<VoiceToolRichResult> {
-      const count = clampInt(args.frames, 1, 4, 1);
+      const count = clampInt(args.frames, 1, max, 1);
       const spread = Math.max(0, Number(args.spread_seconds) || 0);
 
       if (!source.isActive()) {

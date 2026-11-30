@@ -13,6 +13,7 @@ import {
   type VideoSamplerConfig,
   type VideoFrameSource,
 } from "../video/frame-sampler.js";
+import { AvatarVideo, type AvatarVideoConfig, type TtsSpeechFeed } from "../video/avatar-video.js";
 import { logger } from "../logger.js";
 
 const TAG = "call-session";
@@ -42,6 +43,7 @@ export class CallSession {
   private audioBridge: AudioBridge | null = null;
   private videoSampler: VideoFrameSampler | null = null;
   private videoTransceiver: RTCRtpTransceiver | null = null;
+  private avatar: AvatarVideo | null = null;
   private pendingCandidates: RTCIceCandidate[] = [];
   private timeout: ReturnType<typeof setTimeout> | null = null;
 
@@ -62,7 +64,7 @@ export class CallSession {
     private sttSink: string,
     private ttsSource: string,
     private callTimeoutMs: number,
-    private videoConfig?: VideoSamplerConfig
+    private videoConfig?: VideoSamplerConfig & { avatar?: AvatarVideoConfig }
   ) {
     this.callId = callId;
     this.roomId = roomId;
@@ -93,11 +95,17 @@ export class CallSession {
     // m-line — voice-only offers take the exact same path as before. Holding
     // the transceiver gives us receiver.sendRtcpPLI for keyframe requests.
     const offerHasVideo = /^m=video\s/m.test(offerSdp);
-    if (offerHasVideo && this.videoConfig?.enabled) {
-      this.videoTransceiver = this.pc.addTransceiver("video", {
-        direction: "recvonly",
-      });
-      logger.info(TAG, "Offer contains video — added recvonly video transceiver");
+    const avatarCfg = this.videoConfig?.avatar;
+    if (offerHasVideo && (this.videoConfig?.enabled || avatarCfg?.enabled)) {
+      if (avatarCfg?.enabled) {
+        this.addAvatarTransceiver(transceiver, avatarCfg);
+        logger.info(TAG, "Offer contains video — added sendrecv video transceiver (avatar face out, camera in)");
+      } else {
+        this.videoTransceiver = this.pc.addTransceiver("video", {
+          direction: "recvonly",
+        });
+        logger.info(TAG, "Offer contains video — added recvonly video transceiver");
+      }
     }
 
     // Handle remote tracks. werift's onTrack emits MediaStreamTrack directly,
@@ -154,6 +162,7 @@ export class CallSession {
     await this.pc.setLocalDescription(answer);
 
     this.state = "active";
+    this.startAvatar();
 
     // Set call timeout
     this.timeout = setTimeout(() => {
@@ -186,8 +195,15 @@ export class CallSession {
       direction: "sendrecv",
     });
 
-    // Outbound offers are audio-only, so a remote answer cannot add video —
-    // the kind guard here is defensive only.
+    // Avatar add-on: optionally place a VIDEO call (face out, camera in).
+    const outAvatar = this.videoConfig?.avatar;
+    if (outAvatar?.enabled && outAvatar.onOutbound) {
+      this.addAvatarTransceiver(transceiver, outAvatar);
+      logger.info(TAG, "Outbound call offers video (avatar face out, camera in)");
+    }
+
+    // Outbound offers are audio-only unless the avatar add-on asked for video;
+    // the kind guard keeps video away from the audio bridge either way.
     this.pc.onTrack.subscribe((mediaTrack: any) => {
       const track = mediaTrack.track ?? mediaTrack;
       const kind = track.kind ?? "audio";
@@ -249,6 +265,7 @@ export class CallSession {
     this.pendingCandidates = [];
 
     this.state = "active";
+    this.startAvatar();
     logger.info(TAG, `Outbound call ${this.callId} connected`);
   }
 
@@ -275,8 +292,64 @@ export class CallSession {
     remoteTrack: any,
     sendRtp: (pkt: RtpPacket) => void
   ): void {
-    this.audioBridge = new AudioBridge(this.sttSink, this.ttsSource);
+    this.audioBridge = new AudioBridge(
+      this.sttSink,
+      this.ttsSource,
+      this.avatar ?? undefined
+    );
     this.audioBridge.start(remoteTrack, sendRtp);
+  }
+
+  /**
+   * Avatar add-on: one sendrecv video transceiver whose sender shares the
+   * audio sender's msid stream id. matrix-js-sdk's MatrixCall drops tracks
+   * without a stream and (absent sdp_stream_metadata) keeps ONE remote stream,
+   * so audio + face must be one MediaStream for Element to render the face.
+   */
+  private addAvatarTransceiver(
+    audioTransceiver: RTCRtpTransceiver,
+    cfg: AvatarVideoConfig
+  ): void {
+    if (!this.pc) return;
+    this.videoTransceiver = this.pc.addTransceiver("video", {
+      direction: "sendrecv",
+    });
+    this.videoTransceiver.sender.streamId = audioTransceiver.sender.streamId;
+    // Must exist before the remote audio track arrives: it is the bridge's tap.
+    this.avatar = new AvatarVideo(cfg);
+  }
+
+  private startAvatar(): void {
+    const sender = this.videoTransceiver?.sender;
+    if (!this.avatar || !sender) return;
+    const dir = this.videoTransceiver!.currentDirection ?? this.videoTransceiver!.direction;
+    if (dir !== "sendrecv" && dir !== "sendonly") {
+      logger.info(TAG, `Avatar not started: negotiated video direction is ${dir}`);
+      return;
+    }
+    this.avatar
+      .start((pkt: RtpPacket) => {
+        try {
+          sender.sendRtp(pkt);
+        } catch {
+          // fail soft
+        }
+      })
+      .catch((err: any) => logger.error(TAG, `Avatar start failed: ${err.message}`));
+  }
+
+  /**
+   * Avatar add-on, VIDEO_AVATAR_FEED=tts: lets the voice pipeline hand TTS
+   * audio to the face as it arrives. Resolves to null with the key unset, on
+   * voice-only calls and after hangup, so the pipeline is then unchanged.
+   */
+  get avatarSpeechFeed(): () => TtsSpeechFeed | null {
+    return () => this.avatar?.ttsFeed() ?? null;
+  }
+
+  /** Avatar stats for logs/tests (null when the add-on is off). */
+  get avatarStats(): ReturnType<AvatarVideo["stats"]> | null {
+    return this.avatar?.stats() ?? null;
   }
 
   /**
@@ -341,6 +414,12 @@ export class CallSession {
     } catch {
       // fail soft — never let video cleanup break hangup
     }
+    try {
+      this.avatar?.stop();
+    } catch {
+      // fail soft
+    }
+    this.avatar = null;
     this.videoSampler = null;
     this.videoTransceiver = null;
 

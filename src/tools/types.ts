@@ -19,6 +19,11 @@ export interface VoiceTool {
   parameters: Record<string, any>; // JSON Schema
   /** Brief phrase Celina says while this tool runs (TTS filler) */
   fillerPhrase: string;
+  /**
+   * Optional spoken narration built from the call's arguments
+   * (VOICE_TTS_RESPONSE_MODE=stream only; defaults live in narration.ts).
+   */
+  narrate?(args: Record<string, any>): string;
   /** Execute the tool and return a text (or rich) result for the LLM */
   execute(args: Record<string, any>): Promise<string | VoiceToolRichResult>;
 }

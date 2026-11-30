@@ -16,3 +16,6 @@ secrets/
 
 # Voice reference blobs
 *.b64
+
+# Vetted filler takes written at startup in stream mode (per persona working directory)
+filler-cache/

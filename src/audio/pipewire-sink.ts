@@ -37,6 +37,12 @@ export class PipeWireSink {
       if (msg) logger.warn(TAG, `pw-play stderr: ${msg}`);
     });
 
+    // A write that is still in flight when the call ends fails with EPIPE once
+    // pw-play is gone. Without a listener that becomes an uncaught exception,
+    // and the Olm library's own handler rethrows it, which kills the agent
+    // (seen 2026-11-26: a video call hung up after 4 s restarted the unit).
+    this.proc.stdin?.on("error", () => {});
+
     this.proc.on("exit", (code) => {
       logger.info(TAG, `pw-play exited with code ${code}`);
       this.running = false;

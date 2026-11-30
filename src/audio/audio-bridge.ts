@@ -9,6 +9,7 @@ import {
   FRAME_SAMPLES,
 } from "./opus-codec.js";
 import { logger } from "../logger.js";
+import type { OutgoingAudioTap } from "../video/avatar-video.js";
 
 const TAG = "audio-bridge";
 const FRAME_INTERVAL_MS = 20;
@@ -31,9 +32,16 @@ export class AudioBridge {
   private rtpTimestamp = 0;
   private payloadType = 111; // Opus default, may be overridden
 
+  private delayFifo: Buffer[] = [];
+
+  /**
+   * @param tap optional outgoing-audio tap (avatar video add-on). When absent
+   *            the outgoing path is byte-identical to the voice-only bridge.
+   */
   constructor(
     sttSinkTarget: string,
-    ttsMicTarget: string
+    ttsMicTarget: string,
+    private tap?: OutgoingAudioTap
   ) {
     this.sink = new PipeWireSink(sttSinkTarget);
     this.source = new PipeWireSource(ttsMicTarget);
@@ -74,6 +82,20 @@ export class AudioBridge {
     this.source.on("frame", (pcm: Buffer) => {
       if (!this.running) return;
       this.lastSourceFrame = Date.now();
+      if (this.tap) {
+        // Avatar add-on: tee a copy to the face renderer, then (optionally)
+        // hold the frame D ms so the lip-synced video can catch up.
+        try {
+          this.tap.onPcm(Buffer.from(pcm), this.lastSourceFrame);
+        } catch {
+          // the tap is fail-soft; audio never depends on it
+        }
+        if (this.tap.delayFrames > 0) {
+          this.delayFifo.push(pcm);
+          if (this.delayFifo.length <= this.tap.delayFrames) return;
+          pcm = this.delayFifo.shift()!;
+        }
+      }
       try {
         const opus = encodePcmToOpus(this.encCodec, pcm);
         this.emitRtp(sendRtp, opus, ssrc);
@@ -134,6 +156,7 @@ export class AudioBridge {
 
     this.sink.stop();
     this.source.stop();
+    this.delayFifo = [];
 
     logger.info(TAG, "Audio bridge stopped");
   }
